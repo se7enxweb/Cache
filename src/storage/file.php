@@ -542,14 +542,25 @@ abstract class ezcCacheStorageFile extends ezcCacheStorage implements ezcCacheSt
         $globArr = explode( "-", $this->generateIdentifier( $id, $attributes ), 2 );
         if ( sizeof( $globArr ) > 1 )
         {
-            $glob = $globArr[0]  . "-" . strtr( $globArr[1], array( '-' => '*', '.' => '*' ) );
+            $glob = self::escapeGlob( $globArr[0] ) . "-" . strtr( self::escapeGlob( $globArr[1] ), array( '-' => '*', '.' => '*' ) );
         }
         else
         {
-            $glob = strtr( $globArr[0], array( '-' => '*', '.' => '*' ) );
+            $glob = strtr( self::escapeGlob( $globArr[0] ), array( '-' => '*', '.' => '*' ) );
         }
         $glob = ( $id === null ? '*' : '' ) . $glob;
         return $this->searchRecursive( $glob, $this->properties['location'] );
+    }
+
+    /**
+     * Escapes the glob metacharacters in $text, so that they match literally.
+     *
+     * @param string $text
+     * @return string
+     */
+    protected static function escapeGlob( $text )
+    {
+        return preg_replace( '/[\\\\*?\\[]/', '\\\\$0', $text );
     }
 
     /**

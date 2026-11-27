@@ -159,6 +159,37 @@ class ezcCacheStorageFileTest extends ezcTestCase
         $this->removeTempDir();
     }
 
+    public function testSearchIsLiteralForMetacharactersInId()
+    {
+        $storage = new ezcCacheStorageFilePlain( $this->createTempDir( __CLASS__ ) );
+        $ids = array( 'a*b', 'a?b', 'a[1]', 'axb' );
+        foreach ( $ids as $id )
+        {
+            $storage->store( $id, $id );
+        }
+        foreach ( $ids as $id )
+        {
+            $this->assertEquals( 1, $storage->countDataItems( $id ), "Count for <$id>." );
+        }
+        $this->assertEquals( 'a[1]', $storage->restore( 'a[1]', array(), true ) );
+        $this->assertEquals( array( 'a?b' ), $storage->delete( 'a?b', array(), true ) );
+        foreach ( array( 'a*b', 'a[1]', 'axb' ) as $id )
+        {
+            $this->assertEquals( 1, $storage->countDataItems( $id ), "Count for <$id> after delete." );
+        }
+        $this->removeTempDir();
+    }
+
+    public function testSearchIsLiteralForMetacharactersInAttributes()
+    {
+        $storage = new ezcCacheStorageFilePlain( $this->createTempDir( __CLASS__ ) );
+        $storage->store( 'id', 'star', array( 'k' => 'x*' ) );
+        $storage->store( 'id', 'y', array( 'k' => 'xy' ) );
+
+        $this->assertEquals( 1, $storage->countDataItems( 'id', array( 'k' => 'x*' ) ) );
+        $this->removeTempDir();
+    }
+
     /**
      * Returns all paths below $location, sorted.
      *
