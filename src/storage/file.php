@@ -637,11 +637,16 @@ abstract class ezcCacheStorageFile extends ezcCacheStorage implements ezcCacheSt
      *
      * @throws ezcBaseValueException
      *         If the ID contains a ".." path segment, which would point
-     *         outside the cache location.
+     *         outside the cache location, or if the ID, an attribute key or
+     *         an attribute value contains a NUL byte.
      */
     public function generateIdentifier( $id, $attributes = null )
     {
         $filename = (string) $id;
+        if ( strpos( $filename, "\0" ) !== false )
+        {
+            throw new ezcBaseValueException( 'id', $id, 'a cache ID without NUL bytes' );
+        }
         $illegalFileNameChars = array(
             ' '  => '_',
             '/'  => DIRECTORY_SEPARATOR,
@@ -659,14 +664,28 @@ abstract class ezcCacheStorageFile extends ezcCacheStorage implements ezcCacheSt
             ' ' => '%',
             '=' => '+',
             '.' => '+',
+            // Keep attributes in the file name, never in a directory.
+            '/' => '%',
+            '\\' => '%',
         );
         if ( is_array( $attributes ) && count( $attributes ) > 0 )
         {
+            // Check all attributes, also those cut off by the length limit.
+            foreach ( $attributes as $key => $val )
+            {
+                foreach ( array( (string) $key, (string) $val ) as $part )
+                {
+                    if ( strpos( $part, "\0" ) !== false )
+                    {
+                        throw new ezcBaseValueException( 'attributes', $part, 'a cache attribute without NUL bytes' );
+                    }
+                }
+            }
             ksort( $attributes );
             foreach ( $attributes as $key => $val )
             {
-                $attrStr = '-' . strtr( $key, $illegalChars )
-                         . '=' . strtr( $val, $illegalChars );
+                $attrStr = '-' . strtr( (string) $key, $illegalChars )
+                         . '=' . strtr( (string) $val, $illegalChars );
                 if ( strlen( $filename . $attrStr ) > 250 )
                 {
                     // Max filename length

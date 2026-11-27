@@ -94,6 +94,92 @@ class ezcCacheStorageFileTest extends ezcTestCase
         $this->assertEquals( 'not'.DIRECTORY_SEPARATOR.'a..parent'.DIRECTORY_SEPARATOR.'..dots-.cache', $id );
     }
 
+    public function testNulByteInIdIsRefused()
+    {
+        $storage = new ezcCacheStorageFilePlain( $this->createTempDir( __CLASS__ ) );
+        $storage->store( 'existing', 'data' );
+        $before = $this->listLocation( $storage->getLocation() );
+
+        $id = "evil\0id";
+        $calls = array(
+            'store'          => function () use ( $storage, $id ) { $storage->store( $id, 'data' ); },
+            'countDataItems' => function () use ( $storage, $id ) { $storage->countDataItems( $id ); },
+            'delete'         => function () use ( $storage, $id ) { $storage->delete( $id ); },
+        );
+        $refused = 0;
+        foreach ( $calls as $name => $call )
+        {
+            try
+            {
+                $call();
+                $this->fail( "Expected exception was not thrown by $name()." );
+            }
+            catch ( ezcBaseValueException $e )
+            {
+                $refused++;
+            }
+        }
+        $this->assertEquals( 3, $refused );
+        $this->assertEquals( $before, $this->listLocation( $storage->getLocation() ) );
+        $this->removeTempDir();
+    }
+
+    public function testNulByteInAttributeIsRefused()
+    {
+        $storage = new ezcCacheStorageFilePlain( $this->createTempDir( __CLASS__ ) );
+        $before = $this->listLocation( $storage->getLocation() );
+
+        $refused = 0;
+        foreach ( array( array( "k\0ey" => 'value' ), array( 'key' => "val\0ue" ) ) as $attributes )
+        {
+            try
+            {
+                $storage->store( 'id', 'data', $attributes );
+                $this->fail( 'Expected exception was not thrown for attributes ' . var_export( $attributes, true ) . '.' );
+            }
+            catch ( ezcBaseValueException $e )
+            {
+                $refused++;
+            }
+        }
+        $this->assertEquals( 2, $refused );
+        $this->assertEquals( $before, $this->listLocation( $storage->getLocation() ) );
+        $this->removeTempDir();
+    }
+
+    public function testSlashInAttributeValueCreatesNoDirectory()
+    {
+        $storage = new ezcCacheStorageFilePlain( $this->createTempDir( __CLASS__ ) );
+        $storage->store( 'id', 'data', array( 'k' => 'a/b' ) );
+        $storage->store( 'id2', 'data2', array( 'k' => 'a\\b' ) );
+
+        $this->assertEquals( 'data', $storage->restore( 'id', array( 'k' => 'a/b' ) ) );
+        $this->assertEquals( 'data2', $storage->restore( 'id2', array( 'k' => 'a\\b' ) ) );
+        $this->assertEquals( array(), glob( $storage->getLocation() . '*', GLOB_ONLYDIR ) );
+        $this->removeTempDir();
+    }
+
+    /**
+     * Returns all paths below $location, sorted.
+     *
+     * @param string $location
+     * @return array(string)
+     */
+    private function listLocation( $location )
+    {
+        $paths = array();
+        $iterator = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator( $location, FilesystemIterator::SKIP_DOTS ),
+            RecursiveIteratorIterator::SELF_FIRST
+        );
+        foreach ( $iterator as $path => $info )
+        {
+            $paths[] = $path;
+        }
+        sort( $paths );
+        return $paths;
+    }
+
     public function testInvalidConfigurationOption()
     {
         try
