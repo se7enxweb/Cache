@@ -1,3 +1,26 @@
+1.6.6 - [unreleased]
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- Fixed: ezcCacheStorageFile refuses cache IDs containing ".." path
+  segments, so an ID can no longer reach files outside the cache location.
+- Fixed: ezcCacheStorageFile refuses NUL bytes in cache IDs, attribute keys
+  and attribute values with an ezcBaseValueException, before any file
+  function is called.
+- Fixed: Attribute values containing "/" or "\" no longer create
+  directories below the cache location; the characters are replaced by "%"
+  in the file name. Entries written with such attributes by earlier
+  releases are not found any more and expire as usual.
+- Fixed: ezcCacheStorageFile::search() treats the glob metacharacters
+  "*", "?", "[" and "\" in IDs and attribute values literally. An ID such
+  as "a*b" no longer matches "axb" when counting, restoring or deleting.
+- Fixed: ezcCacheStorageFile::store() writes to a temporary file and
+  replaces the cache entry with rename(), so a reader never sees a partly
+  written entry. A failed write leaves no temporary file behind.
+- Fixed: The file storages refuse meta data that does not name a stack
+  meta data class, and the plain storage unserializes its meta data
+  without instantiating objects.
+
+
 1.6.5 - Wednesday 25 November 2026
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
