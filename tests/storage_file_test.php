@@ -356,10 +356,22 @@ class ezcCacheStorageFileTest extends ezcTestCase
 
         $this->assertTrue( $cache->existedDuringPrepare, 'Old entry was removed before the new data was written.' );
         $this->assertEquals( 'second', $cache->restore( 'one' ) );
-        $this->assertSame( array(), glob( $cache->getLocation() . '/*.tmp' ) );
-        $this->assertEquals( array( basename( $file ) ), array_map( 'basename', glob( $cache->getLocation() . '/*' ) ) );
+        $this->assertEquals( array( basename( $file ) ), array_values( array_diff( scandir( $cache->getLocation() ), array( '.', '..' ) ) ) );
         clearstatcache();
         $this->assertEquals( 0640, fileperms( $file ) & 0777 );
+
+        $this->removeTempDir();
+    }
+
+    public function testStoreWithMaximumLengthFileName()
+    {
+        $cache = new ezcCacheStorageFileArray(
+            $this->createTempDir( 'ezcCacheStorageFileTest' ),
+            array( 'extension' => '.cache', 'ttl' => false )
+        );
+        $attributes = array( 'a' => str_repeat( 'x', 235 ) );
+        $cache->store( 'long', 'data', $attributes );
+        $this->assertEquals( 'data', $cache->restore( 'long', $attributes ) );
 
         $this->removeTempDir();
     }

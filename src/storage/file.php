@@ -208,7 +208,8 @@ abstract class ezcCacheStorageFile extends ezcCacheStorage implements ezcCacheSt
         }
 
         $isWindows = ( ezcBaseFeatures::os() === "Windows" );
-        $tmpname = $filename . '.' . uniqid( '', true ) . '.tmp';
+        // Short name: a long cache file name plus a suffix could exceed NAME_MAX.
+        $tmpname = $dirname . DIRECTORY_SEPARATOR . '.tmp-' . uniqid( '', true );
 
         // Write to a temporary file in the same directory and rename() it over
         // the entry, so readers never see a missing or half-written file.
