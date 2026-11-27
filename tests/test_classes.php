@@ -43,4 +43,34 @@ class testDelayedInitCacheManager implements ezcBaseConfigurationInitializer
     }
 }
 
+/**
+ * Not a stack meta data class; records that its constructor ran.
+ */
+class ezcCacheTestForeignMetaData
+{
+    public static $constructed = false;
+
+    public function __construct()
+    {
+        self::$constructed = true;
+    }
+
+    public function setState( array $state )
+    {
+    }
+}
+
+/**
+ * Records that it was unserialized.
+ */
+class ezcCacheTestWakeupMarker
+{
+    public static $woken = false;
+
+    public function __wakeup()
+    {
+        self::$woken = true;
+    }
+}
+
 ?>

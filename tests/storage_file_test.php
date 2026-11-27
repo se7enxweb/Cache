@@ -25,6 +25,8 @@
  * @license http://www.apache.org/licenses/LICENSE-2.0 Apache License, Version 2.0
  */
 
+require_once 'test_classes.php';
+
 /**;
  * Test suite for ezcStorageFile class.
  *
@@ -968,6 +970,31 @@ class ezcCacheStorageFileTest extends ezcTestCase
         $this->removeTempDir();
     }
 
+    public function testMetaDataForeignClassIsRefused()
+    {
+        $temp = $this->createTempDir( __CLASS__ );
+        $storage = new ezcCacheStorageFileArrayProbe( $temp );
+
+        ezcCacheTestForeignMetaData::$constructed = false;
+        file_put_contents(
+            $storage->getLocation() . $storage->options->metaDataFile,
+            $storage->probePrepareData( array( 'class' => 'ezcCacheTestForeignMetaData', 'data' => array() ) )
+        );
+
+        try
+        {
+            $storage->restoreMetaData();
+            $this->fail( 'Expected ezcCacheInvalidMetaDataException.' );
+        }
+        catch ( ezcCacheInvalidMetaDataException $e )
+        {
+        }
+
+        $this->assertFalse( ezcCacheTestForeignMetaData::$constructed, 'Foreign class was instantiated.' );
+
+        $this->removeTempDir();
+    }
+
     public function testMetaDataFailure()
     {
         $temp = $this->createTempDir( __CLASS__ );
@@ -1004,6 +1031,11 @@ class ezcCacheStorageFileArrayProbe extends ezcCacheStorageFileArray
 {
     public $probeFile = null;
     public $existedDuringPrepare = null;
+
+    public function probePrepareData( $data )
+    {
+        return parent::prepareData( $data );
+    }
 
     protected function prepareData( $data )
     {

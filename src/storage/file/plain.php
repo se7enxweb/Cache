@@ -109,12 +109,13 @@ class ezcCacheStorageFilePlain extends ezcCacheStorageFile
         $dataStr = @$this->fetchData(
             $this->properties['location'] . $this->properties['options']->metaDataFile
         );
-        $dataArr = unserialize( $dataStr );
+        $dataArr = unserialize( $dataStr, array( 'allowed_classes' => false ) );
 
 
         $result = null;
         if ( $dataArr !== false )
         {
+            self::assertMetaDataStruct( $dataArr );
             $result = new $dataArr['class']();
             $result->setState( $dataArr['data'] );
         }

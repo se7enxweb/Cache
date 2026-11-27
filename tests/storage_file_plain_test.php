@@ -29,6 +29,7 @@
  * Require parent test class.
  */
 require_once 'storage_test.php';
+require_once 'test_classes.php';
 
 /**
  * Test suite for ezcStorageFilePlain class.
@@ -129,6 +130,42 @@ class ezcCacheStorageFilePlainTest extends ezcCacheStorageTest
             file_exists( $storage->getLocation() . $storage->options->metaDataFile ),
             'Meta data does not exist anymore after restoring.'
         );
+    }
+
+    public function testMetaDataSerializedObjectIsRefused()
+    {
+        $temp = $this->createTempDir( __CLASS__ );
+        $storage = new ezcCacheStorageFilePlain( $temp );
+        $file = $storage->getLocation() . $storage->options->metaDataFile;
+
+        $payloads = array(
+            'object in the class slot' => serialize( array( 'class' => 'stdClass', 'data' => array() ) ),
+            'object as the whole file' => serialize( new stdClass() ),
+            'marker as the whole file' => serialize( new ezcCacheTestWakeupMarker() ),
+            // Nested in valid data: the struct check passes, only allowed_classes stops the object.
+            'marker in the data slot' => serialize( array( 'class' => 'ezcCacheStackLruMetaData', 'data' => array( 'replacementData' => new ezcCacheTestWakeupMarker(), 'storageData' => array() ) ) ),
+            'object in the data slot' => serialize( array( 'class' => 'ezcCacheStackLruMetaData', 'data' => new stdClass() ) ),
+        );
+        ezcCacheTestWakeupMarker::$woken = false;
+        foreach ( $payloads as $name => $payload )
+        {
+            file_put_contents( $file, $payload );
+            try
+            {
+                $result = $storage->restoreMetaData();
+                if ( $name !== 'marker in the data slot' )
+                {
+                    $this->fail( "Expected ezcCacheInvalidMetaDataException for: $name." );
+                }
+            }
+            catch ( ezcCacheInvalidMetaDataException $e )
+            {
+            }
+        }
+
+        $this->assertFalse( ezcCacheTestWakeupMarker::$woken, 'An object was unserialized.' );
+
+        $this->removeTempDir();
     }
 
     public function testMetaDataFailure()

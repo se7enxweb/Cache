@@ -751,10 +751,34 @@ abstract class ezcCacheStorageFile extends ezcCacheStorage implements ezcCacheSt
         $result = null;
         if ( $dataArr !== false )
         {
+            self::assertMetaDataStruct( $dataArr );
             $result = new $dataArr['class']();
             $result->setState( $dataArr['data'] );
         }
         return $result;
+    }
+
+    /**
+     * Refuses a restored meta data structure that does not name a stack meta
+     * data class, before any object is created from it.
+     *
+     * @param mixed $dataArr
+     * @return void
+     *
+     * @throws ezcCacheInvalidMetaDataException
+     */
+    protected static function assertMetaDataStruct( $dataArr )
+    {
+        if ( !is_array( $dataArr )
+            || !isset( $dataArr['class'], $dataArr['data'] )
+            || !is_string( $dataArr['class'] )
+            || !is_array( $dataArr['data'] )
+            || !class_exists( $dataArr['class'] )
+            || !is_subclass_of( $dataArr['class'], 'ezcCacheStackMetaData' )
+            || !( new ReflectionClass( $dataArr['class'] ) )->isInstantiable() )
+        {
+            throw new ezcCacheInvalidMetaDataException( $dataArr, 'ezcCacheStackMetaData' );
+        }
     }
 
     /**

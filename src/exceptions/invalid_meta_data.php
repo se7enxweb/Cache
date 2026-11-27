@@ -40,13 +40,15 @@ class ezcCacheInvalidMetaDataException extends ezcCacheException
     /**
      * Creates a new ezcCacheInvalidMetaDataException.
      * 
-     * @param ezcCacheStackMetaData $metaData 
+     * @param ezcCacheStackMetaData|mixed $metaData The meta data object, or
+     *        whatever a storage found in place of one.
      * @param string $class Expected class of $metaData.
      */
-    function __construct( ezcCacheStackMetaData $metaData, $class )
+    function __construct( $metaData, $class )
     {
+        $given = is_object( $metaData ) ? get_class( $metaData ) : gettype( $metaData );
         parent::__construct(
-            "The given meta data of class '" . get_class( $metaData )
+            "The given meta data of class '" . $given
             . "'could not be handled by the replacement strategy. Expected: '$class'."
         );
     }
