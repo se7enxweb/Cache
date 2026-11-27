@@ -175,12 +175,8 @@ abstract class ezcCacheStorageFile extends ezcCacheStorage implements ezcCacheSt
      * @return string The ID string of the newly cached data.
      *
      * @throws ezcBaseFilePermissionException
-     *         If an already existsing cache file could not be unlinked to
-     *         store the new data (may occur, when a cache item's TTL
-     *         has expired and the file should be stored with more actual
-     *         data). This exception means most likely that your cache directory
-     *         has been corrupted by external influences (file permission
-     *         change).
+     *         If the permissions of the new cache file could not be set. The
+     *         temporary file is removed and an existing entry stays untouched.
      * @throws ezcBaseFilePermissionException
      *         If the directory to store the cache file could not be created.
      *         This exception means most likely that your cache directory
@@ -200,17 +196,6 @@ abstract class ezcCacheStorageFile extends ezcCacheStorage implements ezcCacheSt
     {
         $filename = $this->properties['location']
                   . $this->generateIdentifier( $id, $attributes );
-        if ( file_exists( $filename ) )
-        {
-            if ( unlink( $filename ) === false )
-            {
-                throw new ezcBaseFilePermissionException(
-                    $filename,
-                    ezcBaseFileException::WRITE,
-                    'Could not delete existsing cache file.'
-                );
-            }
-        }
         $dataStr = $this->prepareData( $data );
         $dirname = dirname( $filename );
         if ( !is_dir( $dirname ) && !mkdir( $dirname, 0777, true ) )
@@ -222,11 +207,45 @@ abstract class ezcCacheStorageFile extends ezcCacheStorage implements ezcCacheSt
             );
         }
 
-        $this->storeRawData( $filename, $dataStr );
+        $isWindows = ( ezcBaseFeatures::os() === "Windows" );
+        $tmpname = $filename . '.' . uniqid( '', true ) . '.tmp';
 
-        if ( ezcBaseFeatures::os() !== "Windows" )
+        // Write to a temporary file in the same directory and rename() it over
+        // the entry, so readers never see a missing or half-written file.
+        if ( @file_put_contents( $tmpname, $dataStr ) !== strlen( $dataStr ) )
         {
-            chmod( $filename, $this->options->permissions );
+            @unlink( $tmpname );
+            throw new ezcBaseFileIoException(
+                $filename,
+                ezcBaseFileException::WRITE,
+                'Could not write data to cache file.'
+            );
+        }
+
+        if ( !$isWindows && !@chmod( $tmpname, $this->options->permissions ) )
+        {
+            @unlink( $tmpname );
+            throw new ezcBaseFilePermissionException(
+                $filename,
+                ezcBaseFileException::WRITE,
+                'Could not set permissions on cache file.'
+            );
+        }
+
+        // rename() cannot replace an existing file on Windows.
+        if ( $isWindows && file_exists( $filename ) )
+        {
+            @unlink( $filename );
+        }
+
+        if ( !@rename( $tmpname, $filename ) )
+        {
+            @unlink( $tmpname );
+            throw new ezcBaseFileIoException(
+                $filename,
+                ezcBaseFileException::WRITE,
+                'Could not replace cache file.'
+            );
         }
         return $id;
     }

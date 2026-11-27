@@ -336,6 +336,68 @@ class ezcCacheStorageFileTest extends ezcTestCase
         $this->removeTempDir();
     }
 
+    public function testStoreReplacesEntryInOneStep()
+    {
+        if ( ezcBaseFeatures::os() === 'Windows' )
+        {
+            $this->markTestSkipped( 'Permissions are not applied on Windows.' );
+        }
+        $cache = new ezcCacheStorageFileArrayProbe(
+            $this->createTempDir( 'ezcCacheStorageFileTest' ),
+            array( 'extension' => '.c', 'ttl' => false, 'permissions' => 0640 )
+        );
+        $file = $cache->getLocation() . '/' . $cache->generateIdentifier( 'one' );
+
+        $cache->store( 'one', 'first' );
+        $cache->probeFile = $file;
+        $cache->store( 'one', 'second' );
+
+        $this->assertTrue( $cache->existedDuringPrepare, 'Old entry was removed before the new data was written.' );
+        $this->assertEquals( 'second', $cache->restore( 'one' ) );
+        $this->assertSame( array(), glob( $cache->getLocation() . '/*.tmp' ) );
+        $this->assertEquals( array( basename( $file ) ), array_map( 'basename', glob( $cache->getLocation() . '/*' ) ) );
+        clearstatcache();
+        $this->assertEquals( 0640, fileperms( $file ) & 0777 );
+
+        $this->removeTempDir();
+    }
+
+    public function testStoreFailureLeavesNoTemporaryFile()
+    {
+        if ( ezcBaseFeatures::os() === 'Windows' || ( function_exists( 'posix_geteuid' ) && posix_geteuid() === 0 ) )
+        {
+            $this->markTestSkipped( 'Needs a non-root user on a POSIX system.' );
+        }
+        $cache = new ezcCacheStorageFileArray(
+            $this->createTempDir( 'ezcCacheStorageFileTest' ),
+            array( 'extension' => '.c', 'ttl' => false )
+        );
+        $location = $cache->getLocation();
+        $cache->store( 'one', 'old' );
+
+        chmod( $location, 0500 );
+        try
+        {
+            $cache->store( 'one', 'new' );
+            $this->fail( 'Expected an exception.' );
+        }
+        catch ( ezcBaseFileIoException $e )
+        {
+        }
+        catch ( ezcBaseFilePermissionException $e )
+        {
+        }
+        finally
+        {
+            chmod( $location, 0700 );
+        }
+
+        $this->assertSame( array(), glob( $location . '/*.tmp' ) );
+        $this->assertEquals( 'old', $cache->restore( 'one' ) );
+
+        $this->removeTempDir();
+    }
+
     public function testRestoreWithoutSearch()
     {
         $cache = new ezcCacheStorageFileArray(
@@ -935,6 +997,21 @@ class ezcCacheStorageFileTest extends ezcTestCase
     public static function suite()
     {
          return new PHPUnit\Framework\TestSuite( "ezcCacheStorageFileTest" );
+    }
+}
+
+class ezcCacheStorageFileArrayProbe extends ezcCacheStorageFileArray
+{
+    public $probeFile = null;
+    public $existedDuringPrepare = null;
+
+    protected function prepareData( $data )
+    {
+        if ( $this->probeFile !== null )
+        {
+            $this->existedDuringPrepare = file_exists( $this->probeFile );
+        }
+        return parent::prepareData( $data );
     }
 }
 ?>
