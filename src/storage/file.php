@@ -175,12 +175,8 @@ abstract class ezcCacheStorageFile extends ezcCacheStorage implements ezcCacheSt
      * @return string The ID string of the newly cached data.
      *
      * @throws ezcBaseFilePermissionException
-     *         If an already existsing cache file could not be unlinked to
-     *         store the new data (may occur, when a cache item's TTL
-     *         has expired and the file should be stored with more actual
-     *         data). This exception means most likely that your cache directory
-     *         has been corrupted by external influences (file permission
-     *         change).
+     *         If the permissions of the new cache file could not be set. The
+     *         temporary file is removed and an existing entry stays untouched.
      * @throws ezcBaseFilePermissionException
      *         If the directory to store the cache file could not be created.
      *         This exception means most likely that your cache directory
@@ -200,17 +196,6 @@ abstract class ezcCacheStorageFile extends ezcCacheStorage implements ezcCacheSt
     {
         $filename = $this->properties['location']
                   . $this->generateIdentifier( $id, $attributes );
-        if ( file_exists( $filename ) )
-        {
-            if ( unlink( $filename ) === false )
-            {
-                throw new ezcBaseFilePermissionException(
-                    $filename,
-                    ezcBaseFileException::WRITE,
-                    'Could not delete existsing cache file.'
-                );
-            }
-        }
         $dataStr = $this->prepareData( $data );
         $dirname = dirname( $filename );
         if ( !is_dir( $dirname ) && !mkdir( $dirname, 0777, true ) )
@@ -222,11 +207,46 @@ abstract class ezcCacheStorageFile extends ezcCacheStorage implements ezcCacheSt
             );
         }
 
-        $this->storeRawData( $filename, $dataStr );
+        $isWindows = ( ezcBaseFeatures::os() === "Windows" );
+        // Short name: a long cache file name plus a suffix could exceed NAME_MAX.
+        $tmpname = $dirname . DIRECTORY_SEPARATOR . '.tmp-' . uniqid( '', true );
 
-        if ( ezcBaseFeatures::os() !== "Windows" )
+        // Write to a temporary file in the same directory and rename() it over
+        // the entry, so readers never see a missing or half-written file.
+        if ( @file_put_contents( $tmpname, $dataStr ) !== strlen( $dataStr ) )
         {
-            chmod( $filename, $this->options->permissions );
+            @unlink( $tmpname );
+            throw new ezcBaseFileIoException(
+                $filename,
+                ezcBaseFileException::WRITE,
+                'Could not write data to cache file.'
+            );
+        }
+
+        if ( !$isWindows && !@chmod( $tmpname, $this->options->permissions ) )
+        {
+            @unlink( $tmpname );
+            throw new ezcBaseFilePermissionException(
+                $filename,
+                ezcBaseFileException::WRITE,
+                'Could not set permissions on cache file.'
+            );
+        }
+
+        // rename() cannot replace an existing file on Windows.
+        if ( $isWindows && file_exists( $filename ) )
+        {
+            @unlink( $filename );
+        }
+
+        if ( !@rename( $tmpname, $filename ) )
+        {
+            @unlink( $tmpname );
+            throw new ezcBaseFileIoException(
+                $filename,
+                ezcBaseFileException::WRITE,
+                'Could not replace cache file.'
+            );
         }
         return $id;
     }
@@ -542,14 +562,25 @@ abstract class ezcCacheStorageFile extends ezcCacheStorage implements ezcCacheSt
         $globArr = explode( "-", $this->generateIdentifier( $id, $attributes ), 2 );
         if ( sizeof( $globArr ) > 1 )
         {
-            $glob = $globArr[0]  . "-" . strtr( $globArr[1], array( '-' => '*', '.' => '*' ) );
+            $glob = self::escapeGlob( $globArr[0] ) . "-" . strtr( self::escapeGlob( $globArr[1] ), array( '-' => '*', '.' => '*' ) );
         }
         else
         {
-            $glob = strtr( $globArr[0], array( '-' => '*', '.' => '*' ) );
+            $glob = strtr( self::escapeGlob( $globArr[0] ), array( '-' => '*', '.' => '*' ) );
         }
         $glob = ( $id === null ? '*' : '' ) . $glob;
         return $this->searchRecursive( $glob, $this->properties['location'] );
+    }
+
+    /**
+     * Escapes the glob metacharacters in $text, so that they match literally.
+     *
+     * @param string $text
+     * @return string
+     */
+    protected static function escapeGlob( $text )
+    {
+        return preg_replace( '/[\\\\*?\\[]/', '\\\\$0', $text );
     }
 
     /**
@@ -634,16 +665,29 @@ abstract class ezcCacheStorageFile extends ezcCacheStorage implements ezcCacheSt
      * @param array(string=>string) $attributes  Attributes describing the
      *                                           data to restore.
      * @return string              The generated identifier
+     *
+     * @throws ezcBaseValueException
+     *         If the ID contains a ".." path segment, which would point
+     *         outside the cache location, or if the ID, an attribute key or
+     *         an attribute value contains a NUL byte.
      */
     public function generateIdentifier( $id, $attributes = null )
     {
         $filename = (string) $id;
+        if ( strpos( $filename, "\0" ) !== false )
+        {
+            throw new ezcBaseValueException( 'id', $id, 'a cache ID without NUL bytes' );
+        }
         $illegalFileNameChars = array(
             ' '  => '_',
             '/'  => DIRECTORY_SEPARATOR,
             '\\' => DIRECTORY_SEPARATOR,
         );
         $filename = strtr( $filename, $illegalFileNameChars );
+        if ( in_array( '..', explode( DIRECTORY_SEPARATOR, $filename ), true ) )
+        {
+            throw new ezcBaseValueException( 'id', $id, 'a cache ID without ".." path segments' );
+        }
 
         // Chars used for filename concatination
         $illegalChars = array(
@@ -651,14 +695,28 @@ abstract class ezcCacheStorageFile extends ezcCacheStorage implements ezcCacheSt
             ' ' => '%',
             '=' => '+',
             '.' => '+',
+            // Keep attributes in the file name, never in a directory.
+            '/' => '%',
+            '\\' => '%',
         );
         if ( is_array( $attributes ) && count( $attributes ) > 0 )
         {
+            // Check all attributes, also those cut off by the length limit.
+            foreach ( $attributes as $key => $val )
+            {
+                foreach ( array( (string) $key, (string) $val ) as $part )
+                {
+                    if ( strpos( $part, "\0" ) !== false )
+                    {
+                        throw new ezcBaseValueException( 'attributes', $part, 'a cache attribute without NUL bytes' );
+                    }
+                }
+            }
             ksort( $attributes );
             foreach ( $attributes as $key => $val )
             {
-                $attrStr = '-' . strtr( $key, $illegalChars )
-                         . '=' . strtr( $val, $illegalChars );
+                $attrStr = '-' . strtr( (string) $key, $illegalChars )
+                         . '=' . strtr( (string) $val, $illegalChars );
                 if ( strlen( $filename . $attrStr ) > 250 )
                 {
                     // Max filename length
@@ -694,10 +752,34 @@ abstract class ezcCacheStorageFile extends ezcCacheStorage implements ezcCacheSt
         $result = null;
         if ( $dataArr !== false )
         {
+            self::assertMetaDataStruct( $dataArr );
             $result = new $dataArr['class']();
             $result->setState( $dataArr['data'] );
         }
         return $result;
+    }
+
+    /**
+     * Refuses a restored meta data structure that does not name a stack meta
+     * data class, before any object is created from it.
+     *
+     * @param mixed $dataArr
+     * @return void
+     *
+     * @throws ezcCacheInvalidMetaDataException
+     */
+    protected static function assertMetaDataStruct( $dataArr )
+    {
+        if ( !is_array( $dataArr )
+            || !isset( $dataArr['class'], $dataArr['data'] )
+            || !is_string( $dataArr['class'] )
+            || !is_array( $dataArr['data'] )
+            || !class_exists( $dataArr['class'] )
+            || !is_subclass_of( $dataArr['class'], 'ezcCacheStackMetaData' )
+            || !( new ReflectionClass( $dataArr['class'] ) )->isInstantiable() )
+        {
+            throw new ezcCacheInvalidMetaDataException( $dataArr, 'ezcCacheStackMetaData' );
+        }
     }
 
     /**

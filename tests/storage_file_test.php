@@ -25,6 +25,8 @@
  * @license http://www.apache.org/licenses/LICENSE-2.0 Apache License, Version 2.0
  */
 
+require_once 'test_classes.php';
+
 /**;
  * Test suite for ezcStorageFile class.
  *
@@ -66,6 +68,149 @@ class ezcCacheStorageFileTest extends ezcTestCase
         $obj = new ezcCacheStorageFileArray( $this->createTempDir( __CLASS__ ), array( 'extension' => '.c' ) );
         $id = $obj->generateIdentifier( 1, array( "foo" => "bar", "baz" => "bam" ) );
         $this->assertEquals( '1-baz=bam-foo=bar.c', $id );
+    }
+
+    public function testGenerateIdentifierRefusesParentDirectorySegments()
+    {
+        $obj = new ezcCacheStorageFileArray( $this->createTempDir( __CLASS__ ) );
+        $refused = 0;
+        foreach ( array( '../outside', 'sub/../../outside', 'sub\..\..\outside', '..' ) as $id )
+        {
+            try
+            {
+                $obj->generateIdentifier( $id );
+                $this->fail( "Expected exception was not thrown for ID '$id'." );
+            }
+            catch ( ezcBaseValueException $e )
+            {
+                $refused++;
+            }
+        }
+        $this->assertEquals( 4, $refused );
+    }
+
+    public function testGenerateIdentifierAllowsDotsInsideNames()
+    {
+        $obj = new ezcCacheStorageFileArray( $this->createTempDir( __CLASS__ ) );
+        $id = $obj->generateIdentifier( 'not/a..parent/..dots' );
+        $this->assertEquals( 'not'.DIRECTORY_SEPARATOR.'a..parent'.DIRECTORY_SEPARATOR.'..dots-.cache', $id );
+    }
+
+    public function testNulByteInIdIsRefused()
+    {
+        $storage = new ezcCacheStorageFilePlain( $this->createTempDir( __CLASS__ ) );
+        $storage->store( 'existing', 'data' );
+        $before = $this->listLocation( $storage->getLocation() );
+
+        $id = "evil\0id";
+        $calls = array(
+            'store'          => function () use ( $storage, $id ) { $storage->store( $id, 'data' ); },
+            'countDataItems' => function () use ( $storage, $id ) { $storage->countDataItems( $id ); },
+            'delete'         => function () use ( $storage, $id ) { $storage->delete( $id ); },
+        );
+        $refused = 0;
+        foreach ( $calls as $name => $call )
+        {
+            try
+            {
+                $call();
+                $this->fail( "Expected exception was not thrown by $name()." );
+            }
+            catch ( ezcBaseValueException $e )
+            {
+                $refused++;
+            }
+        }
+        $this->assertEquals( 3, $refused );
+        $this->assertEquals( $before, $this->listLocation( $storage->getLocation() ) );
+        $this->removeTempDir();
+    }
+
+    public function testNulByteInAttributeIsRefused()
+    {
+        $storage = new ezcCacheStorageFilePlain( $this->createTempDir( __CLASS__ ) );
+        $before = $this->listLocation( $storage->getLocation() );
+
+        $refused = 0;
+        foreach ( array( array( "k\0ey" => 'value' ), array( 'key' => "val\0ue" ) ) as $attributes )
+        {
+            try
+            {
+                $storage->store( 'id', 'data', $attributes );
+                $this->fail( 'Expected exception was not thrown for attributes ' . var_export( $attributes, true ) . '.' );
+            }
+            catch ( ezcBaseValueException $e )
+            {
+                $refused++;
+            }
+        }
+        $this->assertEquals( 2, $refused );
+        $this->assertEquals( $before, $this->listLocation( $storage->getLocation() ) );
+        $this->removeTempDir();
+    }
+
+    public function testSlashInAttributeValueCreatesNoDirectory()
+    {
+        $storage = new ezcCacheStorageFilePlain( $this->createTempDir( __CLASS__ ) );
+        $storage->store( 'id', 'data', array( 'k' => 'a/b' ) );
+        $storage->store( 'id2', 'data2', array( 'k' => 'a\\b' ) );
+
+        $this->assertEquals( 'data', $storage->restore( 'id', array( 'k' => 'a/b' ) ) );
+        $this->assertEquals( 'data2', $storage->restore( 'id2', array( 'k' => 'a\\b' ) ) );
+        $this->assertEquals( array(), glob( $storage->getLocation() . '*', GLOB_ONLYDIR ) );
+        $this->removeTempDir();
+    }
+
+    public function testSearchIsLiteralForMetacharactersInId()
+    {
+        $storage = new ezcCacheStorageFilePlain( $this->createTempDir( __CLASS__ ) );
+        $ids = array( 'a*b', 'a?b', 'a[1]', 'axb' );
+        foreach ( $ids as $id )
+        {
+            $storage->store( $id, $id );
+        }
+        foreach ( $ids as $id )
+        {
+            $this->assertEquals( 1, $storage->countDataItems( $id ), "Count for <$id>." );
+        }
+        $this->assertEquals( 'a[1]', $storage->restore( 'a[1]', array(), true ) );
+        $this->assertEquals( array( 'a?b' ), $storage->delete( 'a?b', array(), true ) );
+        foreach ( array( 'a*b', 'a[1]', 'axb' ) as $id )
+        {
+            $this->assertEquals( 1, $storage->countDataItems( $id ), "Count for <$id> after delete." );
+        }
+        $this->removeTempDir();
+    }
+
+    public function testSearchIsLiteralForMetacharactersInAttributes()
+    {
+        $storage = new ezcCacheStorageFilePlain( $this->createTempDir( __CLASS__ ) );
+        $storage->store( 'id', 'star', array( 'k' => 'x*' ) );
+        $storage->store( 'id', 'y', array( 'k' => 'xy' ) );
+
+        $this->assertEquals( 1, $storage->countDataItems( 'id', array( 'k' => 'x*' ) ) );
+        $this->removeTempDir();
+    }
+
+    /**
+     * Returns all paths below $location, sorted.
+     *
+     * @param string $location
+     * @return array(string)
+     */
+    private function listLocation( $location )
+    {
+        $paths = array();
+        $iterator = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator( $location, FilesystemIterator::SKIP_DOTS ),
+            RecursiveIteratorIterator::SELF_FIRST
+        );
+        foreach ( $iterator as $path => $info )
+        {
+            $paths[] = $path;
+        }
+        sort( $paths );
+        return $paths;
     }
 
     public function testInvalidConfigurationOption()
@@ -189,6 +334,80 @@ class ezcCacheStorageFileTest extends ezcTestCase
         $file = $cache->getLocation() . "/" . $cache->generateIdentifier( 1, $data['attributes'] );
 
         $this->assertEquals( 0777,  ( fileperms( $file ) & 0777 ) );
+
+        $this->removeTempDir();
+    }
+
+    public function testStoreReplacesEntryInOneStep()
+    {
+        if ( ezcBaseFeatures::os() === 'Windows' )
+        {
+            $this->markTestSkipped( 'Permissions are not applied on Windows.' );
+        }
+        $cache = new ezcCacheStorageFileArrayProbe(
+            $this->createTempDir( 'ezcCacheStorageFileTest' ),
+            array( 'extension' => '.c', 'ttl' => false, 'permissions' => 0640 )
+        );
+        $file = $cache->getLocation() . '/' . $cache->generateIdentifier( 'one' );
+
+        $cache->store( 'one', 'first' );
+        $cache->probeFile = $file;
+        $cache->store( 'one', 'second' );
+
+        $this->assertTrue( $cache->existedDuringPrepare, 'Old entry was removed before the new data was written.' );
+        $this->assertEquals( 'second', $cache->restore( 'one' ) );
+        $this->assertEquals( array( basename( $file ) ), array_values( array_diff( scandir( $cache->getLocation() ), array( '.', '..' ) ) ) );
+        clearstatcache();
+        $this->assertEquals( 0640, fileperms( $file ) & 0777 );
+
+        $this->removeTempDir();
+    }
+
+    public function testStoreWithMaximumLengthFileName()
+    {
+        $cache = new ezcCacheStorageFileArray(
+            $this->createTempDir( 'ezcCacheStorageFileTest' ),
+            array( 'extension' => '.cache', 'ttl' => false )
+        );
+        $attributes = array( 'a' => str_repeat( 'x', 235 ) );
+        $cache->store( 'long', 'data', $attributes );
+        $this->assertEquals( 'data', $cache->restore( 'long', $attributes ) );
+
+        $this->removeTempDir();
+    }
+
+    public function testStoreFailureLeavesNoTemporaryFile()
+    {
+        if ( ezcBaseFeatures::os() === 'Windows' || ( function_exists( 'posix_geteuid' ) && posix_geteuid() === 0 ) )
+        {
+            $this->markTestSkipped( 'Needs a non-root user on a POSIX system.' );
+        }
+        $cache = new ezcCacheStorageFileArray(
+            $this->createTempDir( 'ezcCacheStorageFileTest' ),
+            array( 'extension' => '.c', 'ttl' => false )
+        );
+        $location = $cache->getLocation();
+        $cache->store( 'one', 'old' );
+
+        chmod( $location, 0500 );
+        try
+        {
+            $cache->store( 'one', 'new' );
+            $this->fail( 'Expected an exception.' );
+        }
+        catch ( ezcBaseFileIoException $e )
+        {
+        }
+        catch ( ezcBaseFilePermissionException $e )
+        {
+        }
+        finally
+        {
+            chmod( $location, 0700 );
+        }
+
+        $this->assertSame( array(), glob( $location . '/*.tmp' ) );
+        $this->assertEquals( 'old', $cache->restore( 'one' ) );
 
         $this->removeTempDir();
     }
@@ -763,6 +982,31 @@ class ezcCacheStorageFileTest extends ezcTestCase
         $this->removeTempDir();
     }
 
+    public function testMetaDataForeignClassIsRefused()
+    {
+        $temp = $this->createTempDir( __CLASS__ );
+        $storage = new ezcCacheStorageFileArrayProbe( $temp );
+
+        ezcCacheTestForeignMetaData::$constructed = false;
+        file_put_contents(
+            $storage->getLocation() . $storage->options->metaDataFile,
+            $storage->probePrepareData( array( 'class' => 'ezcCacheTestForeignMetaData', 'data' => array() ) )
+        );
+
+        try
+        {
+            $storage->restoreMetaData();
+            $this->fail( 'Expected ezcCacheInvalidMetaDataException.' );
+        }
+        catch ( ezcCacheInvalidMetaDataException $e )
+        {
+        }
+
+        $this->assertFalse( ezcCacheTestForeignMetaData::$constructed, 'Foreign class was instantiated.' );
+
+        $this->removeTempDir();
+    }
+
     public function testMetaDataFailure()
     {
         $temp = $this->createTempDir( __CLASS__ );
@@ -792,6 +1036,26 @@ class ezcCacheStorageFileTest extends ezcTestCase
     public static function suite()
     {
          return new PHPUnit\Framework\TestSuite( "ezcCacheStorageFileTest" );
+    }
+}
+
+class ezcCacheStorageFileArrayProbe extends ezcCacheStorageFileArray
+{
+    public $probeFile = null;
+    public $existedDuringPrepare = null;
+
+    public function probePrepareData( $data )
+    {
+        return parent::prepareData( $data );
+    }
+
+    protected function prepareData( $data )
+    {
+        if ( $this->probeFile !== null )
+        {
+            $this->existedDuringPrepare = file_exists( $this->probeFile );
+        }
+        return parent::prepareData( $data );
     }
 }
 ?>
